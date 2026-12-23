@@ -1,102 +1,105 @@
-# terraform-aws-ecs-platform
+# Terraform AWS ECS Platform
 
-Terraform + AWS ECS platform — a **learning and portfolio project in progress** for building reliable, observable and cost-aware container platforms.
+A small, readable Terraform platform for running containers on Amazon ECS.
+It builds the network, the load balancer, the image registry, the ECS cluster,
+and a service that can scale up and down on its own.
 
-> Status: design and documentation phase. This repository does not claim to be production infrastructure. Code modules will be added incrementally, with examples clearly marked as placeholders until they are tested.
+Think of it like setting up a restaurant:
 
-## Goals
+- **VPC** is the building and its rooms (public rooms face the street,
+  private rooms stay inside).
+- **ALB (Application Load Balancer)** is the front desk that sends each
+  visitor to a healthy table.
+- **ECR** is the pantry where container images are stored.
+- **ECS** is the kitchen staff scheduler: it starts, stops, and replaces
+  containers so the right number are always running.
+- **Fargate** means AWS runs the kitchen hardware for you. **EC2 capacity**
+  means you bring your own servers when you need that control.
 
-- Provision an Amazon ECS platform entirely with Terraform
-- Support both ECS on **Fargate** (serverless) and **EC2** capacity providers
-- Make blue-green releases, autoscaling and observability first-class concerns
-- Apply FinOps practices from day one: tagging, cost allocation and right-sizing
-- Document SRE practices: SLOs/SLIs, health checks, alarms and runbooks
+## What is included
 
-## Planned architecture
-
-```text
-Users -> Route 53 -> Application Load Balancer -> ECS Service (Fargate / EC2)
-                                                      |
-                                               Task definitions
-                                                      |
-                            ECR (images)     CloudWatch / Splunk / Dynatrace (observability)
-
-Networking: VPC with public/private subnets across multiple Availability Zones,
-NAT gateways, security groups and VPC endpoints where appropriate.
-```
-
-## Planned modules
-
-| Module | Purpose |
+| Module | What it creates |
 | --- | --- |
-| `modules/vpc` | VPC, subnets, route tables, NAT, endpoints |
-| `modules/alb` | Application Load Balancer, listeners, target groups |
-| `modules/ecr` | Container registries, lifecycle policies, image scanning |
-| `modules/ecs-cluster` | ECS cluster, capacity providers (Fargate and EC2) |
-| `modules/ecs-service` | Task definitions, services, deployment configuration |
-| `modules/autoscaling` | Service autoscaling on CPU, memory and request count |
-| `modules/blue-green` | Blue-green deployment support and traffic shifting |
-| `modules/observability` | Log groups, metrics, alarms, Splunk/Dynatrace integration notes |
-| `modules/finops` | Standard tags, budgets and cost-allocation conventions |
+| `modules/vpc` | VPC, public/private subnets across AZs, internet gateway, NAT gateway(s), route tables |
+| `modules/alb` | Application Load Balancer, security group, target group, HTTP listener, optional HTTPS listener |
+| `modules/ecr` | ECR repository with scan-on-push and a lifecycle policy |
+| `modules/ecs-cluster` | ECS cluster with Fargate / Fargate Spot capacity providers and optional EC2 capacity (ASG + launch template) |
+| `modules/ecs-service` | Task definition, ECS service, CloudWatch log group, IAM roles, CPU/memory autoscaling |
 
-## Key design themes
+## Quick start
 
-### Reliability (SRE)
-
-- Multi-AZ networking and service placement
-- Health checks and graceful task draining
-- SLO/SLI definitions with alerting on error budgets
-- Rollback-friendly, blue-green release strategy
-
-### Observability and AIOps
-
-- Structured application logs shipped to Splunk
-- Dynatrace for APM, distributed tracing and anomaly detection
-- CloudWatch metrics and alarms as the AWS-native baseline
-
-### FinOps
-
-- Mandatory tags: `Project`, `Environment`, `Owner`, `CostCentre`
-- Fargate vs EC2 cost comparison for different workload shapes
-- Right-sizing tasks from observed CPU/memory utilisation
-- Budgets and cost anomaly alerts
-
-## Roadmap
-
-- [x] Repository and project documentation
-- [ ] VPC module with multi-AZ public/private subnets
-- [ ] ECR module with lifecycle policies
-- [ ] ECS cluster module (Fargate first, EC2 capacity provider next)
-- [ ] ECS service module with task definitions and autoscaling
-- [ ] ALB with blue-green target groups and traffic shifting
-- [ ] Observability: log shipping, dashboards and alarms
-- [ ] FinOps: tagging policy, budgets and cost reports
-- [ ] Example environment (`examples/dev`) with placeholder values
-- [ ] CI checks: `terraform fmt`, `terraform validate`, tflint
-
-## How to use (placeholders)
-
-The commands below show the intended workflow once modules land. Values are placeholders — do not point them at a real AWS account without reviewing the code first.
+> This creates real AWS resources and can incur cost. Review the plan first,
+> use a sandbox account while learning, and destroy resources you no longer need.
 
 ```bash
-# Placeholder workflow — modules are in progress
+cd examples/complete
+cp terraform.tfvars.example terraform.tfvars
+# Edit terraform.tfvars: set your region, image, and domain/certificate if any.
 terraform init
-terraform plan -var-file=environments/dev.tfvars
-terraform apply -var-file=environments/dev.tfvars
+terraform plan
+terraform apply
 ```
 
-Example variables (placeholders only):
+When you are done experimenting:
 
-```hcl
-# environments/dev.tfvars (example)
-aws_region   = "ap-south-1"
-project_name = "ecs-platform"
-environment  = "dev"
+```bash
+terraform destroy
 ```
 
-## Author
+For a smaller starting point, see `examples/minimal-fargate`.
 
-Prashanth Konakala — DevOps & Site Reliability Engineer
+## Design choices, in plain English
 
-- GitHub: https://github.com/prashanth-konakala
-- LinkedIn: https://www.linkedin.com/in/prashanth-konakala-15929962
+- **Private by default.** Tasks run in private subnets. Only the load
+  balancer faces the internet.
+- **Health checks decide traffic.** The ALB only sends requests to tasks
+  that pass the health check path you configure.
+- **Safe rollouts.** The ECS deployment circuit breaker rolls back a
+  deployment automatically if new tasks keep failing.
+- **Autoscaling with guard rails.** CPU and memory target-tracking policies
+  scale between a minimum and maximum you set, so cost stays bounded.
+- **Immutable image tags by default.** A tag such as `v1.2.3` cannot be
+  overwritten, which makes rollbacks predictable.
+- **Logs in one place.** Container logs go to a CloudWatch log group with a
+  retention period you control.
+
+## Repository layout
+
+```text
+.
+├── modules/
+│   ├── vpc/
+│   ├── alb/
+│   ├── ecr/
+│   ├── ecs-cluster/
+│   └── ecs-service/
+├── examples/
+│   ├── complete/
+│   └── minimal-fargate/
+├── docs/
+│   └── architecture.md
+└── .github/workflows/terraform-ci.yml
+```
+
+## Requirements
+
+- Terraform `>= 1.6`
+- AWS provider `>= 5.0`
+- An AWS account and credentials configured outside this repo
+  (for example via `aws configure` or environment variables).
+  Never commit credentials or real `terraform.tfvars` files.
+
+## CI
+
+GitHub Actions runs `terraform fmt -check`, `terraform validate`
+(without a backend), and TFLint on every push and pull request.
+CI never applies changes and needs no AWS credentials.
+
+## Further reading
+
+- [Architecture](docs/architecture.md)
+- [Complete example](examples/complete/README.md)
+
+## License
+
+MIT — see [LICENSE](LICENSE).
